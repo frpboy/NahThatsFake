@@ -46,8 +46,7 @@ function initApp() {
         document.getElementById('loading').classList.add('hidden');
         document.getElementById('login-widget').classList.remove('hidden');
         
-        // Check for stored session or handle web login flow
-        // For now, just show the widget
+        // Web visitors get a landing card with an Open in Telegram button (no Telegram login widget: this domain is not registered with BotFather).
         
         // Show "Open in Telegram" button when outside Telegram
         const openTgBtn = document.getElementById('open-in-telegram-btn');
