@@ -19,7 +19,8 @@
     "test:handlers": "ts-node --project tsconfig.test.json tests/handler-outcomes.test.ts",
     "test:routing": "ts-node --project tsconfig.test.json tests/command-routing.test.ts",
     "test:provenance": "ts-node --project tsconfig.test.json tests/provenance.test.ts",
-    "test:admin-lists": "ts-node --project tsconfig.test.json tests/admin-lists.test.ts"
+    "test:admin-lists": "ts-node --project tsconfig.test.json tests/admin-lists.test.ts",
+    "test:group-scan": "ts-node --project tsconfig.test.json tests/group-scan.test.ts"
   },
   "keywords": [
     "telegram",
