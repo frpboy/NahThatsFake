@@ -7,6 +7,8 @@
     <meta name="theme-color" content="#111111">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <title>Nah That's Fake - TMA</title>
+    <link rel="canonical" href="https://nahthatsfake.frpboy.in/">
+    <meta name="robots" content="index, follow">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400..900;1,400..900&display=swap" rel="stylesheet">
@@ -21,19 +23,7 @@
         </header>
 
         <div id="login-widget" class="hidden">
-            <script async src="https://telegram.org/js/telegram-widget.js?22" 
-                data-telegram-login="nahthatsfakebot" 
-                data-size="large" 
-                data-radius="20" 
-                data-onauth="onTelegramAuth(user)" 
-                data-request-access="write"></script>
-            <script type="text/javascript">
-                function onTelegramAuth(user) {
-                    alert('Logged in as ' + user.first_name + ' ' + user.last_name + ' (' + user.id + (user.username ? ', @' + user.username : '') + ')');
-                    // In a real app, you would verify this auth data on backend and start a session
-                }
-            </script>
-            
+            <p style="margin: 8px auto 0; max-width: 320px;">This is a Telegram Mini App. Open it in Telegram to check images and links for fakes.</p>
             <!-- Open in Telegram (visible if outside Telegram) -->
             <div style="margin-top: 20px;">
                 <a id="open-in-telegram-btn" href="https://t.me/NahThatsFakeBot" class="button button-secondary hidden" style="text-decoration: none; max-width: 300px; margin: 0 auto;">
