@@ -243,29 +243,44 @@ app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', timestamp: new Date() });
 });
 
+// 🛡️ Shared admin authorization for the /api/admin/* endpoints: the
+// owner (OWNER_TELEGRAM_ID env) is always allowed; anyone else must
+// have a users row with role 'admin' or 'owner'. Returns true when the
+// request is authorized; otherwise the response has already been sent
+// (401 no Telegram user, 500 role lookup failed, 403 not an admin).
+async function requireAdmin(req, res, failureMessage) {
+  const userId = req.telegramUser ? req.telegramUser.id : null;
+  if (!userId) {
+    res.status(401).json({ error: 'Unauthorized' });
+    return false;
+  }
+
+  if (userId.toString() === process.env.OWNER_TELEGRAM_ID) return true;
+
+  const { data: user, error: roleError } = await getServiceRoleSupabase()
+    .from('users')
+    .select('role')
+    .eq('telegram_user_id', userId.toString())
+    .single();
+
+  if (roleError && roleError.code !== 'PGRST116') {
+    console.error('Admin role lookup error:', roleError);
+    res.status(500).json({ error: failureMessage });
+    return false;
+  }
+
+  if (!user || (user.role !== 'admin' && user.role !== 'owner')) {
+    res.status(403).json({ error: 'Forbidden: Admin access required' });
+    return false;
+  }
+
+  return true;
+}
+
 // Admin Stats Endpoint (Protected)
 app.get('/api/admin/stats', validateTelegramData, async (req, res) => {
   try {
-    const userId = req.telegramUser ? req.telegramUser.id : null;
-    if (!userId) return res.status(401).json({ error: 'Unauthorized' });
-
-    // 🛡️ Sentinel: Ensure only owners and admins can access stats
-    if (userId.toString() !== process.env.OWNER_TELEGRAM_ID) {
-      const { data: user, error: roleError } = await getServiceRoleSupabase()
-        .from('users')
-        .select('role')
-        .eq('telegram_user_id', userId.toString())
-        .single();
-
-      if (roleError && roleError.code !== 'PGRST116') {
-        console.error('Stats role lookup error:', roleError);
-        return res.status(500).json({ error: 'Failed to fetch stats' });
-      }
-
-      if (!user || (user.role !== 'admin' && user.role !== 'owner')) {
-        return res.status(403).json({ error: 'Forbidden: Admin access required' });
-      }
-    }
+    if (!await requireAdmin(req, res, 'Failed to fetch stats')) return;
 
     // ⚡ Bolt: Fetch DB-level counts concurrently instead of pulling all rows into memory
     // and use database-level RPC to calculate total revenue to avoid memory bloat.
@@ -321,6 +336,52 @@ app.get('/api/admin/stats', validateTelegramData, async (req, res) => {
   } catch (error) {
     console.error('Stats error:', error);
     res.status(500).json({ error: 'Failed to fetch stats' });
+  }
+});
+
+// Admin Users Endpoint (Protected)
+app.get('/api/admin/users', validateTelegramData, async (req, res) => {
+  try {
+    if (!await requireAdmin(req, res, 'Failed to fetch users')) return;
+
+    const { data: users, error } = await getServiceRoleSupabase()
+      .from('users')
+      .select('telegram_user_id, username, first_name, role, plan, consent_given, is_banned, created_at, last_active_at')
+      .order('created_at', { ascending: false })
+      .limit(50);
+
+    if (error) {
+      console.error('Admin users database error:', error);
+      return res.status(500).json({ error: 'Failed to fetch users' });
+    }
+
+    res.json({ users: users || [] });
+  } catch (error) {
+    console.error('Admin users error:', error);
+    res.status(500).json({ error: 'Failed to fetch users' });
+  }
+});
+
+// Admin Feedback Endpoint (Protected)
+app.get('/api/admin/feedback', validateTelegramData, async (req, res) => {
+  try {
+    if (!await requireAdmin(req, res, 'Failed to fetch feedback')) return;
+
+    const { data: feedback, error } = await getServiceRoleSupabase()
+      .from('feedback')
+      .select('id, telegram_user_id, username, first_name, type, message, status, created_at')
+      .order('created_at', { ascending: false })
+      .limit(50);
+
+    if (error) {
+      console.error('Admin feedback database error:', error);
+      return res.status(500).json({ error: 'Failed to fetch feedback' });
+    }
+
+    res.json({ feedback: feedback || [] });
+  } catch (error) {
+    console.error('Admin feedback error:', error);
+    res.status(500).json({ error: 'Failed to fetch feedback' });
   }
 });
 
