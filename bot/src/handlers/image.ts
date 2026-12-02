@@ -1,4 +1,3 @@
-
 import { Context } from 'grammy';
 import { supabase } from '../supabase';
 import { checkCredits, reserveCredit, settleCredit, releaseCredit, CreditReservation } from '../utils/credits';
@@ -267,7 +266,10 @@ ${result.cached ? '⚡ Cached result' : '🔄 Fresh analysis'}
       parse_mode: 'Markdown',
       reply_markup: {
         inline_keyboard: [
-          [{ text: '📢 Share Result & Earn Credits', url: `https://t.me/share/url?url=${shareLink}&text=${encodeURIComponent(shareText)}` }]
+          [
+            { text: '📢 Share Result', url: `https://t.me/share/url?url=${shareLink}&text=${encodeURIComponent(shareText)}` },
+            { text: '🎁 Earn Credits', callback_data: 'earn_credits' }
+          ]
         ]
       }
     });
