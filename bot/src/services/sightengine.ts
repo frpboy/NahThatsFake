@@ -1,4 +1,3 @@
-
 import axios from 'axios';
 import crypto from 'crypto';
 import { supabase } from '../supabase';
@@ -10,9 +9,9 @@ interface SightengineResponse {
     timestamp: number;
     operations: number;
   };
-  scores: {
-    synthetic: number;
-    human: number;
+  type: {
+    ai_generated: number;
+    ai_generators?: Record<string, unknown>;
   };
   media: {
     id: string;
@@ -25,36 +24,36 @@ export interface SightengineScores {
   human: number;
 }
 
-const SIGHTENGINE_SCORE_FIELDS = ['synthetic', 'human'] as const;
-
 /**
  * Validate a Sightengine response before any score is read from it.
- * A non-success status, or a missing / non-numeric / out-of-range score,
- * throws: an invalid response is a provider failure and must never be
- * turned into a verdict (previously, a missing `scores` object produced
- * `undefined`, failed both thresholds, and returned a fabricated LOW).
+ * The genai model returns its probability under `type.ai_generated`
+ * (0..1, probability the image is AI-generated); there is no `scores`
+ * object. A non-success status, or a missing / non-numeric /
+ * out-of-range ai_generated value, throws: an invalid response is a
+ * provider failure and must never be turned into a verdict (previously,
+ * a missing score produced `undefined`, failed both thresholds, and
+ * returned a fabricated LOW).
+ *
+ * The validated value is returned in the internal shape the rest of
+ * the bot already uses: synthetic = type.ai_generated and
+ * human = 1 - synthetic.
  */
 export function validateSightengineScores(data: unknown): SightengineScores {
   if (!data || typeof data !== 'object') {
     throw new Error('Sightengine returned an invalid response');
   }
-  const record = data as { status?: unknown; scores?: unknown };
+  const record = data as { status?: unknown; type?: unknown };
   if (record.status !== 'success') {
     throw new Error('Sightengine returned a non-success response');
   }
-  if (!record.scores || typeof record.scores !== 'object') {
-    throw new Error('Sightengine response is missing scores');
+  if (!record.type || typeof record.type !== 'object') {
+    throw new Error('Sightengine response is missing type.ai_generated');
   }
-  const scores = record.scores as Record<string, unknown>;
-  const validated = {} as SightengineScores;
-  for (const field of SIGHTENGINE_SCORE_FIELDS) {
-    const value = scores[field];
-    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 1) {
-      throw new Error(`Sightengine score "${field}" is missing or invalid`);
-    }
-    validated[field] = value;
+  const aiGenerated = (record.type as Record<string, unknown>).ai_generated;
+  if (typeof aiGenerated !== 'number' || !Number.isFinite(aiGenerated) || aiGenerated < 0 || aiGenerated > 1) {
+    throw new Error('Sightengine response is missing type.ai_generated');
   }
-  return validated;
+  return { synthetic: aiGenerated, human: 1 - aiGenerated };
 }
 
 /** Compute the verdict from an already-received response, validating first. */
@@ -161,8 +160,11 @@ export async function detectDeepfake(imageBuffer: Buffer): Promise<{
 // Cache rows are namespaced by validation version: entries written before
 // response validation existed (PR #465) may hold verdicts derived from
 // non-success or incomplete Sightengine responses and must never be
-// served. Namespacing the key makes those rows unreachable.
-const IMAGE_CACHE_KEY_VERSION = 'sightengine-v2';
+// served. Namespacing the key makes those rows unreachable. Bumped to v3
+// when validation switched to the real genai response shape
+// (type.ai_generated): any verdict derived under the wrong-shape
+// validation must never be served either.
+const IMAGE_CACHE_KEY_VERSION = 'sightengine-v3';
 
 function imageCacheKey(imageHash: string): string {
   return `${IMAGE_CACHE_KEY_VERSION}:${imageHash}`;
