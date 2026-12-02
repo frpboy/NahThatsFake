@@ -46,7 +46,8 @@ function initApp() {
         document.getElementById('loading').classList.add('hidden');
         document.getElementById('login-widget').classList.remove('hidden');
         
-        // Web visitors get a landing card with an Open in Telegram button (no Telegram login widget: this domain is not registered with BotFather).
+        // Check for stored session or handle web login flow
+        // For now, just show the widget
         
         // Show "Open in Telegram" button when outside Telegram
         const openTgBtn = document.getElementById('open-in-telegram-btn');
@@ -89,6 +90,8 @@ async function checkAdmin() {
                 if (creditsEl) creditsEl.textContent = '∞';
             }
             loadAdminStats();
+            loadAdminUsers();
+            loadAdminFeedback();
         }
     } catch (e) {
         console.error('Role check failed:', e);
@@ -125,6 +128,114 @@ function loadAdminStats() {
         if (starsEl) starsEl.textContent = d.revenue ? (d.revenue.stars || 0) : '-';
     })
     .catch(e => { console.error('Admin stats error:', e); dashRevenue(); });
+}
+
+function showAdminListMessage(container, message) {
+    container.textContent = '';
+    const p = document.createElement('p');
+    p.textContent = message;
+    container.appendChild(p);
+}
+
+// Load admin user list (latest first). Rendered with createElement /
+// textContent only, like the check history: user-controlled names are
+// never interpolated into innerHTML.
+function loadAdminUsers() {
+    const container = document.getElementById('admin-users-list');
+    if (!container) return;
+    fetch('/api/admin/users', {
+        headers: { 'X-Telegram-Init-Data': tg.initData }
+    })
+    .then(r => r.json())
+    .then(d => {
+        if (d.error) { showAdminListMessage(container, 'Could not load users'); return; }
+        const users = d.users || [];
+        container.textContent = '';
+        if (users.length === 0) {
+            showAdminListMessage(container, 'No users yet');
+            return;
+        }
+        users.forEach(u => {
+            const item = document.createElement('div');
+            item.className = 'check-item';
+
+            const detailsDiv = document.createElement('div');
+            detailsDiv.className = 'check-details';
+
+            const nameDiv = document.createElement('div');
+            nameDiv.className = 'check-type';
+            nameDiv.textContent = u.first_name || 'User';
+
+            const metaDiv = document.createElement('div');
+            metaDiv.className = 'check-date';
+            const username = u.username ? '@' + u.username : '—';
+            const joined = u.created_at ? new Date(u.created_at).toLocaleDateString() : '-';
+            const consent = u.consent_given ? '✅ consent' : '❌ no consent';
+            metaDiv.textContent = `${username} · Joined: ${joined} · ${consent}`;
+
+            detailsDiv.appendChild(nameDiv);
+            detailsDiv.appendChild(metaDiv);
+
+            const planDiv = document.createElement('div');
+            planDiv.className = 'check-result';
+            const badgeDiv = document.createElement('div');
+            badgeDiv.className = 'risk-badge';
+            badgeDiv.textContent = u.plan || 'free';
+            planDiv.appendChild(badgeDiv);
+
+            item.appendChild(detailsDiv);
+            item.appendChild(planDiv);
+            container.appendChild(item);
+        });
+    })
+    .catch(e => { console.error('Admin users error:', e); showAdminListMessage(container, 'Could not load users'); });
+}
+
+// Load admin feedback list (latest first), same XSS-safe rendering.
+function loadAdminFeedback() {
+    const container = document.getElementById('admin-feedback-list');
+    if (!container) return;
+    fetch('/api/admin/feedback', {
+        headers: { 'X-Telegram-Init-Data': tg.initData }
+    })
+    .then(r => r.json())
+    .then(d => {
+        if (d.error) { showAdminListMessage(container, 'Could not load feedback'); return; }
+        const feedback = d.feedback || [];
+        container.textContent = '';
+        if (feedback.length === 0) {
+            showAdminListMessage(container, 'No feedback yet');
+            return;
+        }
+        feedback.forEach(f => {
+            const item = document.createElement('div');
+            item.className = 'check-item';
+
+            const detailsDiv = document.createElement('div');
+            detailsDiv.className = 'check-details';
+
+            const typeDiv = document.createElement('div');
+            typeDiv.className = 'check-type';
+            typeDiv.textContent = `${(f.type || 'other').toUpperCase()} · ${f.status || 'open'}`;
+
+            const metaDiv = document.createElement('div');
+            metaDiv.className = 'check-date';
+            const from = f.username ? `${f.first_name || 'User'} (@${f.username})` : (f.first_name || 'User');
+            const date = f.created_at ? new Date(f.created_at).toLocaleDateString() : '-';
+            metaDiv.textContent = `${from} · ${date}`;
+
+            const messageP = document.createElement('p');
+            messageP.textContent = f.message || '';
+
+            detailsDiv.appendChild(typeDiv);
+            detailsDiv.appendChild(metaDiv);
+            detailsDiv.appendChild(messageP);
+
+            item.appendChild(detailsDiv);
+            container.appendChild(item);
+        });
+    })
+    .catch(e => { console.error('Admin feedback error:', e); showAdminListMessage(container, 'Could not load feedback'); });
 }
 
 function adminBroadcast() {
