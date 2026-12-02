@@ -6,6 +6,8 @@ import { processImageCheck } from './handlers/image';
 import { processLinkCheck } from './handlers/link';
 import { handlePreCheckout, handleSuccessfulPayment } from './handlers/payment';
 import { handleLinkGroup } from './handlers/group';
+import { handleProtect, processGroupImage, processGroupLink, isGroupChat } from './handlers/groupProtect';
+import { GROUP_JOIN_MESSAGE } from './services/groupScan';
 import { rateLimitMiddleware } from './middleware/rateLimit';
 import { consentMiddleware } from './middleware/consent';
 import { isOwner, isAdmin, getRole } from './utils/roles';
@@ -507,6 +509,7 @@ bot.command('premium', async (ctx) => {
 
 // Command: /linkgroup
 bot.command('linkgroup', handleLinkGroup);
+bot.command('protect', handleProtect);
 
 // -----------------------------------------------------------------------------
 // PAYMENT HANDLERS (STARS)
@@ -1415,20 +1418,17 @@ bot.command('health', async (ctx) => {
 ✅ Uptime: ${process.uptime().toFixed(0)}s`, { parse_mode: 'Markdown' });
 });
 
-// Group Protection
+// Group Protection: announce once when the bot is added to a group.
+// Scanning itself is controlled by a group admin with /protect on|off.
 bot.on('my_chat_member', async (ctx) => {
   if (ctx.chat.type !== 'group' && ctx.chat.type !== 'supergroup') return;
 
+  const oldStatus = ctx.myChatMember.old_chat_member.status;
   const status = ctx.myChatMember.new_chat_member.status;
-  
-  if (status === 'member' || status === 'administrator') {
-    await ctx.reply(
-`⚠️ *Group Protection Disabled*
+  const wasOut = oldStatus === 'left' || oldStatus === 'kicked';
 
-This group requires an active premium plan.
-Contact the group administrator to enable protection.`,
-      { parse_mode: 'Markdown' }
-    );
+  if (wasOut && (status === 'member' || status === 'administrator')) {
+    await ctx.reply(GROUP_JOIN_MESSAGE, { parse_mode: 'Markdown' });
   }
 });
 
@@ -1479,6 +1479,12 @@ bot.on('message:photo', async (ctx) => {
   const user = ctx.from;
   if (!user) return;
 
+  // Groups use the free, rate-limited group scanner (no credits, no consent prompt).
+  if (isGroupChat(ctx)) {
+    await processGroupImage(ctx);
+    return;
+  }
+
   // Check consent first (bypass for admins)
   const isUserAdmin = await isAdmin(user.id.toString(), (ctx as any).state?.role);
   
@@ -1511,6 +1517,11 @@ By continuing, you agree to our terms of service and privacy policy.
 bot.on('message:document', async (ctx) => {
   const user = ctx.from;
   if (!user) return;
+
+  if (isGroupChat(ctx)) {
+    await processGroupImage(ctx);
+    return;
+  }
 
   // Only process if it's an image
   const mimeType = ctx.message.document.mime_type;
@@ -1551,6 +1562,12 @@ By continuing, you agree to our terms of service and privacy policy.
 bot.on('message:text', async (ctx) => {
   const text = ctx.message.text;
   const userId = ctx.from?.id;
+
+  // Groups: only the free group link scanner. Never run menu/feedback/fallback replies in a group.
+  if (isGroupChat(ctx)) {
+    await processGroupLink(ctx);
+    return;
+  }
 
   if (userId && broadcastState.has(userId) && await isAdmin(userId.toString(), (ctx as any).state?.role)) {
     broadcastState.delete(userId);
@@ -1738,11 +1755,8 @@ Commands:
     });
   }
 
-  // Group Check Gate
+  // Other non-private chats (channels etc.) are not scanned.
   if (ctx.chat.type !== 'private') {
-    // Check if group has premium (placeholder logic)
-    // For now, just return to prevent processing in groups without premium
-    // You can add DB check here later
     return;
   }
 
