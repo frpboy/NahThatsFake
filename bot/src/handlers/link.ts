@@ -1,4 +1,3 @@
-
 import { Context } from 'grammy';
 import { supabase } from '../supabase';
 import { checkCredits, reserveCredit, settleCredit, releaseCredit, CreditReservation } from '../utils/credits';
@@ -75,8 +74,7 @@ export async function processLinkCheck(ctx: Context) {
     // Telegram redelivered an update whose reservation already exists:
     // the original delivery owns that reservation. This delivery must
     // not run its own scan, write its own history row, or settle/release
-    // the shared reservation (#471 review). A reservation ADOPTED by
-    // reserveCredit's retry belongs to this request, so it proceeds.
+    // the shared reservation (#471 review). A reservation ADOPTED by reserveCredit's retry belongs to this request, so it proceeds.
     if (reservation?.duplicate && !reservation.adopted) {
       await ctx.reply('♻️ This exact request was already received, so it is not being run twice — and no extra credit was charged.');
       return;
@@ -192,7 +190,10 @@ Need a detailed report? Open the full app for more insights.`, {
       reply_markup: {
         inline_keyboard: [
           [{ text: '📱 Open Full Report', web_app: { url: config.TMA_URL || 'https://google.com' } }],
-          [{ text: '📢 Share Result & Earn Credits', url: `https://t.me/share/url?url=${encodeURIComponent(shareLink)}&text=${encodeURIComponent(shareText)}` }]
+          [
+            { text: '📢 Share Result', url: `https://t.me/share/url?url=${encodeURIComponent(shareLink)}&text=${encodeURIComponent(shareText)}` },
+            { text: '🎁 Earn Credits', callback_data: 'earn_credits' }
+          ]
         ]
       }
     });
@@ -207,8 +208,8 @@ Need a detailed report? Open the full app for more insights.`, {
     // The scan threw (inconclusive / provider unavailable) or the
     // verdict reply itself failed: refund the reservation so the user
     // never pays for a check they didn't get (#410). Settling happens
-    // only after a successful reply, so at this point the reservation
-    // is still releasable.
+    // only after a successful reply, so at this point the reservation is
+    // still releasable.
     if (!isImpersonating) {
       await releaseCredit(actingTelegramUserId, reservation, 'link_scan_failed');
     }
