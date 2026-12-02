@@ -49,77 +49,87 @@ async function run(): Promise<void> {
     !sightengineSource.includes('application/x-www-form-urlencoded'),
     'sightengine check.json request must not declare a urlencoded Content-Type'
   );
+  assert.ok(
+    sightengineSource.includes('ai_generated'),
+    'sightengine validation must read the genai score from type.ai_generated'
+  );
+  assert.ok(
+    sightengineSource.includes("'sightengine-v3'") && !sightengineSource.includes("'sightengine-v2'"),
+    'image cache key version must be sightengine-v3 after the response-shape fix'
+  );
 
   // Error status: never a verdict.
   assert.throws(
-    () => validateSightengineScores({ status: 'error', scores: { synthetic: 0.1, human: 0.9 } }),
+    () => validateSightengineScores({ status: 'error', type: { ai_generated: 0.1 } }),
     /non-success/
   );
   assert.throws(
-    () => interpretSightengineResult({ status: 'error', scores: { synthetic: 0.1, human: 0.9 } } as never),
+    () => interpretSightengineResult({ status: 'error', type: { ai_generated: 0.1 } } as never),
     /non-success/
   );
 
-  // Missing scores object: previously produced a fabricated LOW.
-  assert.throws(() => validateSightengineScores({ status: 'success' }), /missing scores/);
-  assert.throws(() => validateSightengineScores({ status: 'success', scores: null }), /missing scores/);
+  // Missing type object: the real genai response carries its score at
+  // type.ai_generated; a response without it must never become a verdict.
+  assert.throws(() => validateSightengineScores({ status: 'success' }), /missing type\.ai_generated/);
+  assert.throws(() => validateSightengineScores({ status: 'success', type: null }), /missing type\.ai_generated/);
   assert.throws(() => validateSightengineScores(null), /invalid response/);
   assert.throws(() => validateSightengineScores('success'), /invalid response/);
 
-  // Non-numeric / non-finite / out-of-range scores throw.
+  // Non-numeric / missing / non-finite / out-of-range ai_generated throws.
   assert.throws(
-    () => validateSightengineScores({ status: 'success', scores: { synthetic: 'high', human: 0.5 } }),
-    /"synthetic"/
+    () => validateSightengineScores({ status: 'success', type: { ai_generated: 'high' } }),
+    /missing type\.ai_generated/
   );
   assert.throws(
-    () => validateSightengineScores({ status: 'success', scores: { synthetic: 0.5 } }),
-    /"human"/
+    () => validateSightengineScores({ status: 'success', type: {} }),
+    /missing type\.ai_generated/
   );
   assert.throws(
-    () => validateSightengineScores({ status: 'success', scores: { synthetic: Number.NaN, human: 0.5 } }),
-    /"synthetic"/
+    () => validateSightengineScores({ status: 'success', type: { ai_generated: Number.NaN } }),
+    /missing type\.ai_generated/
   );
   assert.throws(
-    () => validateSightengineScores({ status: 'success', scores: { synthetic: 1.4, human: 0.5 } }),
-    /"synthetic"/
+    () => validateSightengineScores({ status: 'success', type: { ai_generated: 1.4 } }),
+    /missing type\.ai_generated/
   );
   assert.throws(
-    () => validateSightengineScores({ status: 'success', scores: { synthetic: -0.1, human: 0.5 } }),
-    /"synthetic"/
+    () => validateSightengineScores({ status: 'success', type: { ai_generated: -0.1 } }),
+    /missing type\.ai_generated/
   );
 
-  // Valid responses validate and compute exactly as before.
+  // Valid responses validate and map onto the internal shape:
+  // synthetic = type.ai_generated, human = 1 - ai_generated.
   assert.deepEqual(
-    validateSightengineScores({ status: 'success', scores: { synthetic: 0.2, human: 0.9 } }),
-    { synthetic: 0.2, human: 0.9 }
+    validateSightengineScores({ status: 'success', type: { ai_generated: 0.2 } }),
+    { synthetic: 0.2, human: 0.8 }
   );
 
-  const low = interpretSightengineResult({ status: 'success', scores: { synthetic: 0.2, human: 0.9 } } as never);
+  const low = interpretSightengineResult({ status: 'success', type: { ai_generated: 0.2 } } as never);
   assert.equal(low.score, 0.2);
   assert.equal(low.risk_level, 'LOW');
-  assert.equal(low.confidence, 0.9);
+  assert.equal(low.confidence, 0.8);
 
-  const medium = interpretSightengineResult({ status: 'success', scores: { synthetic: 0.5, human: 0.4 } } as never);
+  const medium = interpretSightengineResult({ status: 'success', type: { ai_generated: 0.5 } } as never);
   assert.equal(medium.risk_level, 'MEDIUM');
 
-  const high = interpretSightengineResult({ status: 'success', scores: { synthetic: 0.95, human: 0.1 } } as never);
+  const high = interpretSightengineResult({ status: 'success', type: { ai_generated: 0.95 } } as never);
   assert.equal(high.risk_level, 'HIGH');
   assert.equal(high.score, 0.95);
 
   // End-to-end through detectDeepfake() with a stubbed provider transport:
-  // a response with missing scores must be rejected by detectDeepfake
+  // a response with a missing type.ai_generated must be rejected by detectDeepfake
   // itself, not just by the helpers (Sourcery test-gap finding on PR #465).
   process.env.SIGHTENGINE_API_KEY = process.env.SIGHTENGINE_API_KEY || 'test-user';
   process.env.SIGHTENGINE_API_SECRET = process.env.SIGHTENGINE_API_SECRET || 'test-secret';
   const originalPost = axios.post;
   try {
     axios.post = async () => ({ data: { status: 'success' } });
-    await assert.rejects(detectDeepfake(Buffer.from('fake-image')), /missing scores/);
+    await assert.rejects(detectDeepfake(Buffer.from('fake-image')), /missing type\.ai_generated/);
 
-    axios.post = async () => ({ data: { status: 'error', scores: { synthetic: 0.1, human: 0.9 } } });
+    axios.post = async () => ({ data: { status: 'error', type: { ai_generated: 0.1 } } });
     await assert.rejects(detectDeepfake(Buffer.from('fake-image')), /non-success/);
 
-    axios.post = async () => ({ data: { status: 'success', scores: { synthetic: 0.9, human: 0.2 } } });
+    axios.post = async () => ({ data: { status: 'success', type: { ai_generated: 0.9 } } });
     const verdict = await detectDeepfake(Buffer.from('fake-image'));
     assert.equal(verdict.risk_level, 'HIGH');
     assert.equal(verdict.score, 0.9);
@@ -142,7 +152,7 @@ async function run(): Promise<void> {
       capturedUrl = url;
       capturedPayload = payload;
       capturedConfig = config;
-      return { data: { status: 'success', scores: { synthetic: 0.1, human: 0.9 } } };
+      return { data: { status: 'success', type: { ai_generated: 0.1 } } };
     };
     await detectDeepfake(Buffer.from('fake-image'));
     assert.equal(capturedUrl, 'https://api.sightengine.com/1.0/check.json');
