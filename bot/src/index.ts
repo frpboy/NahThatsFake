@@ -46,6 +46,16 @@ function getActingTelegramUserId(ctx: Context): string {
   return (ctx as any).state?.actingTelegramUserId || fromTelegramUserId;
 }
 
+/** Format a timestamp as e.g. "01 Dec 2026" in Asia/Kolkata. */
+function formatDateIST(value: string | Date): string {
+  return new Date(value).toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata'
+  });
+}
+
 async function sendSponsoredAd(ctx: Context) {
   if (!ctx.from) return;
   const actingTelegramUserId = (ctx as any).state?.actingTelegramUserId || ctx.from.id.toString();
@@ -635,7 +645,8 @@ bot.command('admin', async (ctx) => {
   await ctx.reply(`👑 *Admin Panel*
 
 /stats – Platform stats 
-/users – Total users 
+/users – User list (latest 20) 
+/feedbacks – Open feedback 
 /ban <id> – Ban user
 /unban <id> – Unban user
 /broadcast – Message all users
@@ -667,11 +678,68 @@ bot.command('stats', async (ctx) => {
 bot.command('users', async (ctx) => {
   if (!ctx.from || !await isAdmin(ctx.from.id.toString(), (ctx as any).state?.role)) return;
 
-  const { count: users } = await supabase
-    .from('users')
-    .select('*', { count: 'exact', head: true });
+  const [{ count }, { data: users, error }] = await Promise.all([
+    supabase.from('users').select('*', { count: 'exact', head: true }),
+    supabase
+      .from('users')
+      .select('telegram_user_id, username, first_name, role, plan, consent_given, created_at')
+      .order('created_at', { ascending: false })
+      .limit(20)
+  ]);
 
-  await ctx.reply(`👥 *Total Users*\n\nUsers: ${users ?? 0}`, { parse_mode: 'Markdown' });
+  if (error) {
+    await ctx.reply('❌ Could not load the user list right now.');
+    return;
+  }
+
+  const lines = (users || []).map((u: any) => {
+    const name = escapeMarkdown(u.first_name || 'User');
+    const username = u.username ? `@${escapeMarkdown(u.username)}` : 'no username';
+    const role = u.role && u.role !== 'user' ? `, ${escapeMarkdown(u.role)}` : '';
+    const consent = u.consent_given ? 'consent ✅' : 'consent ❌';
+    return `• ${name} (${username}) — ID: \`${u.telegram_user_id}\`\n  Plan: ${escapeMarkdown(u.plan || 'free')}${role} · ${consent} · Joined: ${formatDateIST(u.created_at)}`;
+  });
+
+  await ctx.reply(
+    `👥 *Total Users*\n\nUsers: ${count ?? 0}\n\n${lines.join('\n') || 'No users yet.'}`,
+    { parse_mode: 'Markdown' }
+  );
+});
+
+// Command: /feedbacks
+bot.command('feedbacks', async (ctx) => {
+  if (!ctx.from || !await isAdmin(ctx.from.id.toString(), (ctx as any).state?.role)) return;
+
+  const [{ count }, { data: feedbacks, error }] = await Promise.all([
+    supabase.from('feedback').select('*', { count: 'exact', head: true }).eq('status', 'open'),
+    supabase
+      .from('feedback')
+      .select('telegram_user_id, username, first_name, type, message, created_at')
+      .eq('status', 'open')
+      .order('created_at', { ascending: false })
+      .limit(10)
+  ]);
+
+  if (error) {
+    await ctx.reply('❌ Could not load feedback right now.');
+    return;
+  }
+
+  if (!feedbacks || feedbacks.length === 0) {
+    await ctx.reply('📬 No open feedback.');
+    return;
+  }
+
+  const lines = feedbacks.map((f: any) => {
+    const from = `${escapeMarkdown(f.first_name || 'User')} (@${escapeMarkdown(f.username || 'NoUser')})`;
+    const message = escapeMarkdown(String(f.message || '').slice(0, 200));
+    return `• *${escapeMarkdown(String(f.type || 'other').toUpperCase())}* — ${from} · ${formatDateIST(f.created_at)}\n  ${message}`;
+  });
+
+  await ctx.reply(
+    `📬 *Open Feedback*\n\nOpen: ${count ?? feedbacks.length}\n\n${lines.join('\n')}`,
+    { parse_mode: 'Markdown' }
+  );
 });
 
 // Command: /ban <id> <reason>
@@ -1270,6 +1338,21 @@ interface FeedbackState {
 }
 const feedbackState = new Map<number, FeedbackState>();
 
+// Main reply-keyboard button labels (exact strings from the keyboard
+// definitions in /start). A message whose text is exactly one of these is
+// a button tap, never user-typed content: while a feedback message is
+// pending, a tap must cancel the pending feedback and fall through to
+// normal menu handling instead of being stored as the feedback text
+// (production stored a literal "📝 Feedback" as a user's complaint).
+const MENU_BUTTON_LABELS = new Set<string>([
+  '👤 My Account',
+  '⭐ Premium',
+  '🤖 Bot Info',
+  '📝 Feedback',
+  '🛠 Support',
+  '📱 Open App'
+]);
+
 // Reply State (Owner)
 interface ReplyState {
   step: 'waiting_reply';
@@ -1359,6 +1442,8 @@ bot.command('help', async (ctx) => {
 Admin:
 /admin - Dashboard
 /stats - Statistics
+/users - User list (latest 20)
+/feedbacks - Open feedback
 /ban <id> - Ban user
 /unban <id> - Unban user
 /givecredits <id> <n> - Give credits
@@ -1493,6 +1578,13 @@ bot.on('message:text', async (ctx) => {
 
     await ctx.reply(`✅ Broadcast sent to ${sent} users${failed ? ` (failed: ${failed})` : ''}.`);
     return;
+  }
+
+  // A reply-keyboard button tap while feedback is pending is not feedback
+  // text: cancel the pending feedback and let the menu handling below
+  // process the tap normally (no feedback insert, no early return).
+  if (userId && feedbackState.has(userId) && MENU_BUTTON_LABELS.has(text)) {
+    feedbackState.delete(userId);
   }
 
   if (userId && feedbackState.has(userId)) {
