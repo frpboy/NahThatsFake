@@ -1825,6 +1825,43 @@ bot.on('callback_query', async (ctx) => {
     return;
   }
   
+    // Earn Credits (from result messages): mirrors the /refer logic, but
+  // triggered by the inline button and without the totals line.
+  if (data === 'earn_credits') {
+    const actingTelegramUserId = getActingTelegramUserId(ctx);
+    const isImpersonating = Boolean((ctx as any).state?.isImpersonating);
+
+    // Get or create referral code (same as /refer)
+    let referralCode = !isImpersonating ? (ctx as any).state?.userRecord?.referral_code : undefined;
+
+    if (!referralCode) {
+      const { data: userData } = await supabase
+        .from('users')
+        .select('referral_code')
+        .eq('telegram_user_id', actingTelegramUserId)
+        .maybeSingle();
+
+      referralCode = userData?.referral_code;
+    }
+
+    if (!referralCode) {
+      if (isImpersonating) {
+        await ctx.answerCallbackQuery('Referral is not set for this user');
+        return;
+      }
+      referralCode = generateReferralCode();
+      await supabase
+        .from('users')
+        .update({ referral_code: referralCode })
+        .eq('telegram_user_id', actingTelegramUserId);
+    }
+
+    await ctx.answerCallbackQuery();
+    await ctx.reply(`🎁 *Refer Friends, Earn Credits*\n\nShare this link: https://t.me/${ctx.me.username}?start=${referralCode}\n\n📈 You get: 2 credits per friend\n🎉 They get: 1 bonus credit`, {
+      parse_mode: 'Markdown'
+    });
+    return;
+  }
   if (data === 'consent_agree') {
     const user = ctx.from;
     if (!user) return;

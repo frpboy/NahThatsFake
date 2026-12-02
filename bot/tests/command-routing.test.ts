@@ -28,6 +28,12 @@ import assert from 'node:assert/strict';
 //   6. The feedback flow: choosing a feedback type sets feedbackState
 //      with step 'waiting_message' and prompts "Please describe your
 //      ... Send it as a text message."
+//   7. Result messages carry two separate inline buttons side by side:
+//      a '📢 Share Result' URL button and a '🎁 Earn Credits' callback
+//      button (callback_data 'earn_credits'); the old combined
+//      'Share Result & Earn Credits' button is gone from both the
+//      image and link handlers, and index.ts routes the 'earn_credits'
+//      callback before the consent_agree branch.
 //
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const fs = require('node:fs');
@@ -36,6 +42,10 @@ const path = require('node:path');
 
 function readIndex(): string {
   return fs.readFileSync(path.join(__dirname, '../src/index.ts'), 'utf8');
+}
+
+function readSource(relativePath: string): string {
+  return fs.readFileSync(path.join(__dirname, relativePath), 'utf8');
 }
 
 function run(): void {
@@ -105,6 +115,32 @@ function run(): void {
   assert.ok(
     source.includes('Please describe your ${type}. Send it as a text message.'),
     'index.ts: feedback prompt ("Please describe your ...") missing'
+  );
+
+  // (7) Split Share / Earn buttons on result messages, and the
+  // earn_credits callback branch routed before consent_agree.
+  for (const handler of ['../src/handlers/image.ts', '../src/handlers/link.ts']) {
+    const handlerSource = readSource(handler);
+    assert.ok(
+      handlerSource.includes("{ text: '📢 Share Result', url:"),
+      `${handler}: '📢 Share Result' URL button missing`
+    );
+    assert.ok(
+      handlerSource.includes("{ text: '🎁 Earn Credits', callback_data: 'earn_credits' }"),
+      `${handler}: '🎁 Earn Credits' callback button missing`
+    );
+    assert.ok(
+      !handlerSource.includes('Share Result & Earn Credits'),
+      `${handler}: old combined 'Share Result & Earn Credits' button must be gone`
+    );
+  }
+  const earnBranch = source.indexOf("if (data === 'earn_credits') {");
+  assert.notEqual(earnBranch, -1, "index.ts: 'earn_credits' callback branch not found");
+  const consentBranch = source.indexOf("if (data === 'consent_agree') {");
+  assert.notEqual(consentBranch, -1, "index.ts: 'consent_agree' callback branch not found");
+  assert.ok(
+    earnBranch < consentBranch,
+    "index.ts: 'earn_credits' callback branch must precede the 'consent_agree' branch"
   );
 
   console.log('Command routing assertions passed');
