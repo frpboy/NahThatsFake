@@ -90,8 +90,16 @@ test('stats endpoint settles sub-queries independently and names failures', () =
 test('stats endpoint keeps its auth gates', () => {
   const block = routeBlock('/api/admin/stats');
   assert.match(block, /validateTelegramData/);
-  assert.match(block, /status\(401\)/);
-  assert.match(block, /status\(403\)/);
+  // The gate itself lives in the shared requireAdmin helper used by all
+  // /api/admin/* endpoints; stats must route through it.
+  assert.match(block, /requireAdmin\(req, res, 'Failed to fetch stats'\)/);
+  const helperStart = serverSource.indexOf('async function requireAdmin');
+  assert.notEqual(helperStart, -1, 'requireAdmin helper not found');
+  const helper = serverSource.slice(helperStart, serverSource.indexOf('app.get(', helperStart));
+  assert.match(helper, /status\(401\)/);
+  assert.match(helper, /status\(403\)/);
+  assert.match(helper, /OWNER_TELEGRAM_ID/);
+  assert.match(helper, /role !== 'admin' && user\.role !== 'owner'/);
 });
 
 test('frontend dashes only null (failed) tiles and tolerates the missing stars element', () => {
